@@ -14,7 +14,7 @@ function waitingAt(state,version) {
   for (const event of state.trail) {
     if (event.seq > version) break;
     minute=event.minute;
-    if (event.phase === 'queued') {
+    if (event.phase === 'queued' && ['start','retry','request'].includes(event.action)) {
       pending.set(event.id,{ id:event.id,lane:event.lane,arrived:event.minute, sequence:event.seq });
     }
     if (event.action === 'claim' || event.action === 'abandon') pending.delete(event.id);

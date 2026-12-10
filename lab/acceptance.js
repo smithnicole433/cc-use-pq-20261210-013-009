@@ -133,7 +133,25 @@ async function reports(audit,origin) {
   });
   const csv=await audit.step('下载复盘口径的 CSV',async page => {
     const response=page.waitForEvent('download');
-    await page.getByRole('link',{ name:'下载此范围 CSV' }).click();
+    await page.getByRole('link',{ name:'下载本版对照 CSV' }).click();
+    const artifact=await response;
+    const parts=[];
+    for await (const piece of await artifact.createReadStream()) parts.push(piece);
+    return Buffer.concat(parts).toString();
+  });
+  await audit.step('发布当前版次后按原版查证',async page => {
+    await action(page,'发布本版报告').click();
+    await page.getByText(/版已发布/).waitFor();
+    const select=page.getByLabel('报告版本');
+    const published=await select.locator('option').evaluateAll(options =>
+      options.map(option => [option.value,option.textContent]).find(([,text]) => text.includes('已发布报告')));
+    assert.ok(published, '缺少已发布报告选项');
+    await select.selectOption(published[0]);
+    await page.getByText(/已发布报告 · 发布于/).waitFor();
+    assert.equal(await action(page,'发布本版报告').count(),0);
+    assert.equal(await action(page,'核定领取时点').count(),0);
+    const response=page.waitForEvent('download');
+    await page.getByRole('link',{ name:'下载本版对照 CSV' }).click();
     const artifact=await response;
     const parts=[];
     for await (const piece of await artifact.createReadStream()) parts.push(piece);
@@ -142,6 +160,7 @@ async function reports(audit,origin) {
   const pulse=await query(origin,'pulse?version=9');
   assert.deepEqual(pulse.bins.map(row => [row.requests,row.claims,row.resolved,row.waitingAfter]),
     [[2,1,0,1],[0,1,2,0]]);
+  assert.ok(csv.split('\r\n')[0].includes('"9"'));
   const initialWait=await query(origin,'wait-marks?version=3');
   assert.deepEqual(initialWait.queue.map(row => [row.id,row.waited]),[['R00001',9],['R00002',0]]);
   return { csv,pulse,initialWait,final:await query(origin,'supervision') };
@@ -173,12 +192,17 @@ function checkBudget(manifest,measured) {
   const first=visitor.steps[0];
   const loaded=manifest.chunks.filter(row => first.scripts.paths.includes(row.file));
   assert.ok(loaded.length > 0);
-  const blocked=/\/(?:seat|report|pulse-view|wait-review|series|event-trace|transcript)\.js$/;
+  const blocked=/\/(?:seat|report|case-file|pulse-view|wait-review|series|event-trace|transcript|correction)\.js$/;
+  assert.ok(first.scripts.body < 17*1024,`首屏脚本正文 ${first.scripts.body} 超过 17 KiB`);
   assert.equal(loaded.some(row => row.modules.some(file => blocked.test(file))),false);
   const trend=report.steps.find(row => row.title === '查询时段和绘制趋势');
   assert.ok(trend.scripts.paths.some(path => path.includes('/series-')));
   assert.ok(trend.data.paths.includes('/api/pulse'));
   assert.ok(first.scripts.body > 0);
+  const summary=report.steps.find(row => row.title === '复盘先显示摘要');
+  assert.equal(summary.data.paths.includes('/api/corrections'),false);
+  assert.equal(summary.scripts.paths.some(path => path.includes('/correction-')),false);
+  assert.equal(summary.data.paths[0],'/api/reports');
 }
 
 const browser=await chromium.launch({ args:['--no-sandbox','--disable-dev-shm-usage'] });

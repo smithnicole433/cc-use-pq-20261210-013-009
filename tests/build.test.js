@@ -20,6 +20,7 @@ test('构建图分离首屏和人工、复盘，单包控制组使用同一代�
     assert.equal(initial.some(row => row.modules.includes(filename)),false);
   }
   assert.equal(single.chunks.length,1);
+  assert.ok(split.initial.raw < 17*1024,`首屏脚本正文 ${split.initial.raw} 超过 17 KiB`);
   assert.ok(split.initial.raw < single.initial.raw*.72);
   assert.ok(split.initial.brotli < single.initial.brotli*.72);
   for (const manifest of [split,single]) {

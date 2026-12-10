@@ -1,7 +1,26 @@
 import { lanes } from '../intake/service.js';
+import { effectiveClaims } from './claims.js';
 import { entry,integer } from './rules.js';
 
 const SCALE=15;
+const TRANSFERS={ request:'requests',claim:'claims',abandon:'left',resolve:'resolved' };
+
+function eventsFor(state,version,lane) {
+  const claims=effectiveClaims(state,version);
+  const rows=[];
+  for (const event of state.trail) {
+    if (event.seq > version) break;
+    if (lane && event.lane !== lane) continue;
+    const name=event.phase === 'queued' && ['start','retry'].includes(event.action)
+      ? 'requests' : TRANSFERS[event.action];
+    if (!name) continue;
+    // 领取按核定后的实际接起时点归段；其余动作按发生分钟。
+    const at=name === 'claims' ? (claims.get(event.id)?.picked ?? event.minute) : event.minute;
+    rows.push({ at,seq:event.seq,name });
+  }
+  return rows.toSorted((a,b) => a.at-b.at || a.seq-b.seq);
+}
+
 export function pulse(state,options) {
   const version=integer(options.version ?? state.revision,'证据版本',0,state.revision);
   const through=version ? state.trail[version-1].minute : 0;
@@ -12,23 +31,16 @@ export function pulse(state,options) {
   const bins=Array.from({ length:Math.floor((until-first)/SCALE)+1 },(_,i) => ({
     start:first+i*SCALE,requests:0,claims:0,left:0,resolved:0,
   }));
-  const inScope=state.trail.filter(row => row.seq <= version && (!options.lane || row.lane === options.lane));
-  const activeQueue=new Set();
-  let starting=0;
-  const transfers={ request:'requests',claim:'claims',abandon:'left',resolve:'resolved' };
-  for (const event of inScope) {
-    if (event.minute > until) break;
-    const name=event.phase === 'queued' && ['start','retry'].includes(event.action)
-      ? 'requests' : transfers[event.action];
-    if (name === 'requests') activeQueue.add(event.id);
-    if (name === 'claims' || name === 'left') activeQueue.delete(event.id);
-    if (event.minute < from) {
-      starting=activeQueue.size;
-      continue;
-    }
-    if (name) bins[Math.floor((event.minute-first)/SCALE)][name]++;
+  const rows=eventsFor(state,version,options.lane);
+  let carrying=0;
+  for (const row of rows) {
+    if (row.at >= from) break;
+    carrying+=row.name === 'requests' ? 1 : row.name === 'claims' || row.name === 'left' ? -1 : 0;
   }
-  let carrying=starting;
+  for (const row of rows) {
+    if (row.at < from || row.at > until) continue;
+    bins[Math.floor((row.at-first)/SCALE)][row.name]++;
+  }
   for (const item of bins) {
     item.waitingBefore=carrying;
     carrying+=item.requests-item.claims-item.left;
@@ -45,5 +57,5 @@ export function exportPulse(values) {
     ['时间段起点（分钟）','新入队','领取','离队','人工办结','段首等待','段尾等待'],
     ...values.bins.map(row => [row.start,row.requests,row.claims,row.left,row.resolved,row.waitingBefore,row.waitingAfter]),
   ];
-  return '\ufeff'+rows.map(row => row.map(outputCell).join(',')).join('\r\n')+'\r\n';
+  return '﻿'+rows.map(row => row.map(outputCell).join(',')).join('\r\n')+'\r\n';
 }

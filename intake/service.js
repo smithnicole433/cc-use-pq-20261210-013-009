@@ -20,6 +20,7 @@ export const seats = {
 };
 export const phases = {
   self:'自助中', queued:'等待人工', active:'人工服务中', resolved:'已办结', left:'已离队',
+  published:'已发布',
 };
 export const events = {
   start:'开始咨询', retry:'补充自助', request:'转人工', closeSelf:'自助办结',

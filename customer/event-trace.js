@@ -3,9 +3,10 @@ import { get,qs } from './http-client.js';
 
 const labels={ general:'综合受理',payment:'账务与资料' };
 const phases={ self:'自助中',queued:'等待中',active:'人工中',resolved:'已办结',left:'已离队' };
-function rows(list) {
+function rows(list,version) {
   return table('冻结后的查证范围',['版次','服务号','发生时点','队列','动作','状态','坐席'],
-    list.map(row => [row.seq,row.id,minute(row.minute),labels[row.lane],row.label,phases[row.phase],row.seat]));
+    list.map(row => [row.seq,row.id,row.minute === undefined ? '—' : minute(row.minute),
+      labels[row.lane] ?? '—',row.label,phases[row.phase] ?? row.phase,row.seat]));
 }
 
 export async function expand(area,version,signal) {
@@ -27,7 +28,7 @@ export async function expand(area,version,signal) {
       values=reset ? result.items : [...values,...result.items];
       cursor=result.next;
       feedback.replaceChildren();
-      records.replaceChildren(values.length ? rows(values) : stateText('当前版本没有登记。'));
+      records.replaceChildren(values.length ? rows(values,version) : stateText('当前版本没有登记。'));
       more.hidden=cursor === null;
       info.textContent='原据截止第 '+version+' 版，已显示 '+values.length+' 条。';
     } catch (error) {

@@ -5,8 +5,9 @@ import { dirname,join,resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { menu } from '../intake/service.js';
 import { openLedger } from './ledger.js';
-import { archive,customer,desk,pageFrom,supervision } from './projections.js';
+import { archive,corrections,customer,desk,pageFrom,supervision } from './projections.js';
 import { exportPulse,pulse } from './review.js';
+import { exportReconcile,listReports,reconciliation,report } from './reports.js';
 import { transcript } from './transcript.js';
 import { waitMarks } from './wait-marks.js';
 import { Refusal,requireWhen } from './rules.js';
@@ -57,11 +58,22 @@ function projection(store,req,res,path,params) {
   }
   if (path === '/api/seat') return send(res,desk(state,id));
   if (path === '/api/supervision') return send(res,supervision(state));
-  if (path === '/api/archive') return send(res,archive(state,id));
+  if (path === '/api/archive') return send(res,archive(state,id,readNumber(params,'version')));
   const version=readNumber(params,'version');
   if (path === '/api/customer-notes' || path === '/api/archive-notes') {
     const proof=path === '/api/customer-notes' ? req.headers['x-service-proof'] ?? '' : undefined;
     return send(res,transcript(state,id,{ proof,version,after:readNumber(params,'after'),size:readNumber(params,'size') }));
+  }
+  if (path === '/api/corrections') return send(res,corrections(state,version));
+  if (path === '/api/reports') return send(res,listReports(state));
+  if (path === '/api/report') return send(res,report(state,version,{ lane:params.get('lane'),
+    from:readNumber(params,'from'),until:readNumber(params,'until') }));
+  if (path === '/api/reconcile' || path === '/api/reconcile.csv') {
+    const view=reconciliation(state,version ?? state.revision,{ lane:params.get('lane'),
+      from:readNumber(params,'from'),until:readNumber(params,'until') });
+    if (!path.endsWith('.csv')) return send(res,view);
+    return send(res,exportReconcile(view),200,'text/csv',
+      { 'Content-Disposition':'attachment; filename="shift-reconcile.csv"' });
   }
   if (path === '/api/wait-marks') return send(res,waitMarks(state,{ version }));
   if (path === '/api/events') return send(res,pageFrom(state,{ id,version,after:readNumber(params,'after'),

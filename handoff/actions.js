@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto';
 import { classify, guide, neededAfter } from '../intake/decision.js';
 import { events,services } from '../intake/service.js';
+import { checkCorrection } from './corrections.js';
+import { effectiveClaims,ratifiedCorrections } from './claims.js';
 import { entry,integer,requestId,requireWhen,text } from './rules.js';
 import { selectable } from './queue.js';
 
 export function initial() {
-  return { minute:0,revision:0,next:1,calls:{},trail:[] };
+  return { minute:0,revision:0,next:1,calls:{},trail:[],corrections:[],reports:[] };
 }
 
 export const digest = value => createHash('sha256').update(value).digest('hex');
@@ -114,7 +116,32 @@ function resolve(state,raw) {
   return call;
 }
 
-const work={ start,retry,request,closeSelf,abandon,claim,reply,resolve };
+// 主管发布报告：冻结当前已经结算的版次，供以后按原口径查证。
+function publishReport(state,raw) {
+  const version=state.revision;
+  requireWhen(version > 0,'empty','还没有可发布的班次报告',409);
+  requireWhen(state.trail.at(-1)?.action !== 'publishReport','duplicate','刚发布的版次已经是当前窗口',409,{ version });
+  requireWhen(!(state.reports ?? []).some(row => row.version === version),'duplicate',
+    '当前版次已经发布',409,{ version });
+  const snapshot={ version,publishedAt:state.minute,seq:version,
+    digest:digest(JSON.stringify({ version,minute:state.minute,trail:state.trail.length,
+      claims:[...effectiveClaims(state,version).keys()] })).slice(0,12) };
+  state.reports.push(snapshot);
+  return { id:null,sealed:snapshot,phase:'published',lane:null };
+}
+
+function correctClaim(state,raw) {
+  const checked=checkCorrection(state,raw);
+  const seq=state.revision+1;
+  const id='C'+String(seq).padStart(4,'0');
+  const correction={ id,seq,claimSeq:checked.claimSeq,call:checked.call.id,
+    registered:checked.registered,picked:checked.picked,basis:checked.basis,
+    source:checked.source,minute:raw.minute,recorded:raw.minute };
+  state.corrections.push(correction);
+  return { id:checked.call.id,correction,phase:checked.call.phase };
+}
+
+const work={ start,retry,request,closeSelf,abandon,claim,reply,resolve,publishReport,correctClaim };
 export function execute(before,raw) {
   requireWhen(raw.revision === before.revision,'stale','办理状态有更新，请读取最新结果',409,{ revision:before.revision });
   integer(raw.minute,'现场分钟',before.minute,1440);
@@ -123,7 +150,15 @@ export function execute(before,raw) {
   const call=command(state,raw);
   state.minute=raw.minute;
   const seq=++state.revision;
-  state.trail.push({ seq,id:call.id,minute:state.minute,action:raw.action,label:events[raw.action],
-    lane:call.lane,phase:call.phase,seat:call.seat });
-  return { state, receipt:{ revision:seq,id:call.id,phase:call.phase,minute:raw.minute } };
+  const previous=call.correction
+    ? ratifiedCorrections(state,seq).find(row => row.claimSeq === call.correction.claimSeq && row.id !== call.correction.id)
+    : null;
+  state.trail.push({ seq,id:call.id ?? 'SHIFT',minute:state.minute,action:raw.action,
+    label:call.correction ? '核定领取时点' : call.sealed ? '发布报告' : events[raw.action],
+    lane:call.lane,phase:call.phase,seat:call.seat,
+    correction:call.correction?.id,claimSeq:call.correction?.claimSeq,
+    superseded:previous?.id ?? null,...(call.sealed ? { reportVersion:call.sealed.version } : {}) });
+  return { state, receipt:{ revision:seq,id:call.id,phase:call.phase,minute:raw.minute,
+    ...(call.correction ? { correction:call.correction.id,status:'effective',superseded:previous?.id ?? null } : {}),
+    ...(call.sealed ? { reportVersion:call.sealed.version,digest:call.sealed.digest } : {}) } };
 }

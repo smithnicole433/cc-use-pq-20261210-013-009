@@ -72,6 +72,43 @@ test('客户条件读取依然验证凭证，新事件更新版本，摘要不�
   assert.equal(pageTwo.next,null);
 });
 
+test('主管核定只针对既有领取，报告按版次分发并保持原口径',async t => {
+  const { send }=await open(t);
+  const made=await inspect(await send('/api/work',post({ ...visitor,category:'complaint' })),201);
+  const id=made.id;
+  await inspect(await send('/api/work',post({ action:'claim',id,seat:'G1',revision:1,minute:4 },'operation-0002')),201);
+  await inspect(await send('/api/work',post({ action:'reply',id,seat:'G1',revision:2,minute:6,
+    summary:'已经联系来访人' },'operation-0003')),201);
+  const claim=(await (await send('/api/archive?id='+id)).json()).trail.find(row => row.action === 'claim');
+  const bad=await send('/api/work',post({ action:'correctClaim',id,picked:9,source:'recording',
+    basis:'录音第九分钟',revision:3,minute:10 },'operation-0004'));
+  await inspect(bad,422,'number');
+  const another=await inspect(await send('/api/work',post({ action:'correctClaim',id,picked:2,
+    source:'recording',basis:'录音第二分钟接起',revision:3,minute:10,claimSeq:claim.seq },'operation-0004')),201);
+  assert.equal(another.correction,'C0004');
+  assert.equal(another.id,id);
+  const versions=await inspect(await send('/api/reports'),200);
+  assert.equal(versions.reports.length,1);
+  assert.equal(versions.reports[0].hasCorrections,true);
+  const frozen=await inspect(await send('/api/report?version=3'),200);
+  assert.equal(frozen.hasCorrections,false);
+  assert.equal(frozen.label,'历史版次');
+  const current=await inspect(await send('/api/report'),200);
+  assert.equal(current.summary.corrected,1);
+  assert.equal(current.correctionCount,1);
+  const ledger=await inspect(await send('/api/corrections?version=3'),200);
+  assert.equal(ledger.corrections.length,0);
+  const fresh=await inspect(await send('/api/corrections'),200);
+  assert.deepEqual(fresh.corrections.map(row => [row.call,row.claimSeq,row.registered,row.picked,row.status]),[
+    [id,claim.seq,4,2,'effective'],
+  ]);
+  const csv=await (await send('/api/reconcile.csv?version=4')).text();
+  assert.ok(csv.split('\r\n')[0].includes('"4"'));
+  assert.ok(csv.includes('"实际接起"'));
+  const badVersion=await send('/api/report?version=99');
+  await inspect(badVersion,422,'number');
+});
+
 test('HTTP 表单格式和整数取值错误不会消耗原操作编号',async t => {
   const { send }=await open(t);
   await inspect(await send('/api/work',{ method:'POST',body:'说明' }),415,'media');

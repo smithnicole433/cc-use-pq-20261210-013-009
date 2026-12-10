@@ -1,9 +1,9 @@
 import { link,make,minute,select,field,stateText,table } from './ui.js';
 import { get,qs } from './http-client.js';
 
-function waitingRows(items) {
+function waitingRows(items,version) {
   return table('所选时点未领取服务',['服务号','类别','等候','入队','级别'],
-    items.map(row => [link(row.id,'/evidence?'+qs({ id:row.id })),row.category,row.waited+' 分钟',
+    items.map(row => [link(row.id,'/evidence?'+qs({ id:row.id,version })),row.category,row.waited+' 分钟',
       minute(row.arrived),row.priority ? '优先':'普通']));
 }
 function summary(view) {
@@ -20,7 +20,7 @@ export async function openQueue(place,version,signal) {
   const waiting=make('div');
   function refresh() {
     const list=data.queue.filter(row => !current.value || row.lane === current.value);
-    waiting.replaceChildren(list.length ? waitingRows(list) : stateText('此范围没有未领取的服务。'));
+    waiting.replaceChildren(list.length ? waitingRows(list,data.version) : stateText('此范围没有未领取的服务。'));
   }
   current.addEventListener('change',refresh);
   refresh();
